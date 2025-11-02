@@ -1,0 +1,284 @@
+# Fixed docker-compose file for OAI 5G Core Network
+# This version removes the problematic oai-ext-dn image and the obsolete version attribute
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    environment:
+      - MYSQL_DATABASE=oai_db
+      - MYSQL_USER=test
+      - MYSQL_PASSWORD=test
+      - MYSQL_ROOT_PASSWORD=linux
+    volumes:
+      - ./database/oai_db.sql:/docker-entrypoint-initdb.d/oai_db.sql
+      - ./database/oai_db2.sql:/docker-entrypoint-initdb.d/oai_db2.sql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+
+  oai-nrf:
+    image: oaisoftwarealliance/oai-nrf:v2.1.0
+    container_name: oai-nrf
+    expose:
+      - 80/tcp
+      - 8080/tcp
+      - 9090/tcp
+    environment:
+      - TZ=Europe/Paris
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/nnrf-nfm/v1/nf-instances?nf-type=AMF"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - mysql
+
+  oai-udr:
+    image: oaisoftwarealliance/oai-udr:v2.1.0
+    container_name: oai-udr
+    expose:
+      - 80/tcp
+      - 8080/tcp
+    environment:
+      - TZ=Europe/Paris
+      - MYSQL_IPV4_ADDRESS=mysql
+      - MYSQL_DB=oai_db
+      - MYSQL_USER=test
+      - MYSQL_PASS=test
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/nudr-dr/v2/subscription-data"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - mysql
+
+  oai-udm:
+    image: oaisoftwarealliance/oai-udm:v2.1.0
+    container_name: oai-udm
+    expose:
+      - 80/tcp
+      - 8080/tcp
+    environment:
+      - TZ=Europe/Paris
+      - UDR_IP_ADDRESS=oai-udr
+      - UDR_PORT=8080
+      - UDR_VERSION_N11=v2
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/nudm-sdm/v2/supi"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - oai-udr
+
+  oai-ausf:
+    image: oaisoftwarealliance/oai-ausf:v2.1.0
+    container_name: oai-ausf
+    expose:
+      - 80/tcp
+      - 8080/tcp
+    environment:
+      - TZ=Europe/Paris
+      - UDM_IP_ADDRESS=oai-udm
+      - UDM_PORT=8080
+      - UDM_VERSION_N11=v2
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/nausf-auth/v1/ue-authentications"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - oai-udm
+
+  oai-amf:
+    image: oaisoftwarealliance/oai-amf:v2.1.0
+    container_name: oai-amf
+    expose:
+      - 80/tcp
+      - 8080/tcp
+      - 38412/sctp
+    environment:
+      - TZ=Europe/Paris
+      
+      # ==================== PLMN CONFIGURATION ====================
+      # CHANGE THESE VALUES TO YOUR NETWORK CONFIGURATION
+      - MCC=230                           # ← Your Mobile Country Code
+      - MNC=36                            # ← Your Mobile Network Code
+      - REGION_ID=128
+      - AMF_SET_ID=1
+      
+      # GUAMI (Guiding User to AMF Information)
+      - SERVED_GUAMI_MCC_0=230            # ← Must match MCC above
+      - SERVED_GUAMI_MNC_0=36             # ← Must match MNC above
+      - SERVED_GUAMI_REGION_ID_0=128
+      - SERVED_GUAMI_AMF_SET_ID_0=1
+      
+      # Secondary GUAMI (optional)
+      - SERVED_GUAMI_MCC_1=460
+      - SERVED_GUAMI_MNC_1=11
+      - SERVED_GUAMI_REGION_ID_1=10
+      - SERVED_GUAMI_AMF_SET_ID_1=1
+      
+      # PLMN Support
+      - PLMN_SUPPORT_MCC=230              # ← Must match MCC
+      - PLMN_SUPPORT_MNC=36               # ← Must match MNC
+      - PLMN_SUPPORT_TAC=1                # Tracking Area Code
+      
+      # ==================== NETWORK SLICE CONFIGURATION ====================
+      # Slice 0 (eMBB - Enhanced Mobile Broadband)
+      - SST_0=1
+      
+      # Slice 1 (eMBB with differentiator)
+      - SST_1=1
+      - SD_1=1
+      
+      # Slice 2 (URLLC - Ultra Reliable Low Latency)
+      - SST_2=222
+      - SD_2=123
+      
+      # ==================== SECURITY ALGORITHMS ====================
+      - INT_ALGO_LIST=["NIA1", "NIA2"]
+      - CIPH_ALGO_LIST=["NEA1", "NEA2"]
+      
+      # ==================== NRF CONFIGURATION ====================
+      - NRF_IPV4_ADDRESS=oai-nrf
+      - NRF_PORT=8080
+      - NRF_API_VERSION=v1
+      
+      # ==================== AUSF CONFIGURATION ====================
+      - AUSF_IPV4_ADDRESS=oai-ausf
+      - AUSF_PORT=8080
+      - AUSF_API_VERSION=v1
+      
+      # ==================== AMF INTERFACES ====================
+      - AMF_INTERFACE_NAME_FOR_NGAP=eth0
+      - AMF_IPV4_ADDRESS_FOR_NGAP=192.168.70.132
+      - AMF_INTERFACE_NAME_FOR_N11=eth0
+      - AMF_IPV4_ADDRESS_FOR_N11=192.168.70.132
+      - AMF_N11_SBI_HTTP2_PORT=8080
+      
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/namf-comm/v1/ue-contexts"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - mysql
+      - oai-nrf
+      - oai-ausf
+
+  oai-smf:
+    image: oaisoftwarealliance/oai-smf:v2.1.0
+    container_name: oai-smf
+    expose:
+      - 80/tcp
+      - 8080/tcp
+      - 8805/udp
+    environment:
+      - TZ=Europe/Paris
+      
+      # ==================== SMF INTERFACES ====================
+      - SMF_INTERFACE_NAME_FOR_N4=eth0
+      - SMF_IPV4_ADDRESS_FOR_N4=192.168.70.133
+      - SMF_INTERFACE_NAME_FOR_SBI=eth0
+      - SMF_IPV4_ADDRESS_FOR_SBI=192.168.70.133
+      - SMF_SBI_HTTP2_PORT=8080
+      
+      # ==================== NRF CONFIGURATION ====================
+      - NRF_IPV4_ADDRESS=oai-nrf
+      - NRF_PORT=8080
+      - NRF_API_VERSION=v1
+      
+      # ==================== UPF CONFIGURATION ====================
+      - UPF_IPV4_ADDRESS=192.168.70.134
+      - UPF_PORT=8805
+      
+      # ==================== NETWORK CONFIGURATION ====================
+      - DEFAULT_DNS_IPV4_ADDRESS=8.8.8.8
+      - DEFAULT_DNS_SEC_IPV4_ADDRESS=8.8.4.4
+      - DEFAULT_CSCF_IPV4_ADDRESS=127.0.0.1
+      - ENABLE_USAGE_REPORTING=no
+      
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/nsmf-pdusession/v1/sm-contexts"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - mysql
+      - oai-nrf
+      - oai-amf
+
+  oai-spgwu-tiny:
+    image: oaisoftwarealliance/oai-upf:v2.1.0
+    container_name: oai-spgwu
+    expose:
+      - 8080/tcp
+      - 2152/udp
+      - 8805/udp
+    environment:
+      - TZ=Europe/Paris
+      
+      # ==================== PLMN CONFIGURATION ====================
+      # MUST MATCH AMF CONFIGURATION
+      - MCC=230                           # ← Must match AMF MCC
+      - MNC=36                            # ← Must match AMF MNC
+      - REGION_ID=128
+      
+      # ==================== UPF INTERFACES ====================
+      - SPGWU_INTERFACE_NAME_FOR_S1U_S12_S4_UP=eth0
+      - SPGWU_IPV4_ADDRESS_FOR_S1U_S12_S4_UP=192.168.70.134
+      - SPGWU_INTERFACE_NAME_FOR_SGI=eth0
+      - SPGWU_IPV4_ADDR_FOR_SGI=192.168.70.134
+      - SPGWU_INTERFACE_NAME_FOR_CP=eth0
+      - SPGWU_IPV4_ADDRESS_FOR_CP=192.168.70.134
+      
+      # ==================== UPF CONFIGURATION ====================
+      - ENABLE_LOGGING=true
+      - LOG_LEVEL=info
+      
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/stats"]
+      timeout: 20s
+      interval: 10s
+      retries: 5
+    networks:
+      - public_net
+    restart: on-failure
+    depends_on:
+      - oai-nrf
+      - oai-smf
+
+networks:
+  public_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.70.128/26

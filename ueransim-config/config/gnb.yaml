@@ -1,0 +1,16 @@
+mcc: '230'                     # ← Your MCC (must match Core Network)
+mnc: '36'                      # ← Your MNC (must match Core Network)
+nci: '0x000000010'             # NR Cell Identity
+idLength: 32                   # gNB ID length
+tac: 1                         # Tracking Area Code (must match Core)
+linkIp: 127.0.0.1              # gNB local IP
+ngapIp: 127.0.0.1              # NGAP interface IP
+gtpIp: 127.0.0.1               # GTP interface IP
+
+amfConfigs:
+  - address: 192.168.70.132    # ← AMF IP (from Core Network)
+    port: 38412
+
+slices:
+  - sst: 1                      # Slice Service Type
+    sd: 0x1                     # Slice Differentiator
